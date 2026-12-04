@@ -68,6 +68,7 @@ class RunConfig:
 
     #Model and GPU memory
     model: str = 'stable-diffusion-v1-5/stable-diffusion-v1-5' #Or a dreambooth of SD 1.5. When resuming with a checkpoint, its saved model is used
+    embeddings: Optional[list] = None #Textual inversion files (e.g. from train_embedding.py) whose tokens can be used in prompts. When resuming, the run's saved ones are used unless given
     half_precision: bool = True      #16-bit UNet/VAE: half the memory; False needs ~10 GB free GPU memory
     save_memory: object = 'auto'     #VAE gradient checkpointing: True, False, or 'auto' (on only if the GPU needs it)
 
@@ -116,6 +117,13 @@ class RunConfig:
                 fail('weights must be a list of numbers, not %r' % (self.weights,))
             if any(w < 0 for w in self.weights) or sum(self.weights) <= 0:
                 fail('weights must be non-negative and not all zero, not %r' % (self.weights,))
+
+        if self.embeddings is not None:
+            if isinstance(self.embeddings, str):
+                self.embeddings = [self.embeddings]
+            if not all(isinstance(p, str) for p in self.embeddings):
+                fail('embeddings must be a list of file paths, not %r' % (self.embeddings,))
+            self.embeddings = list(self.embeddings)
 
         number('steps', int, 0)
         number('squares', int, 1)
@@ -171,6 +179,9 @@ class RunConfig:
             path = getattr(self, name)
             if path is not None and not os.path.isfile(path):
                 fail('%s not found: %r' % (name, path))
+        for path in self.embeddings or []:
+            if not os.path.isfile(path):
+                fail('embedding not found: %r' % path)
         if self.resume is not None and not os.path.isdir(self.resume):
             fail('run folder to resume not found: %r' % self.resume)
 

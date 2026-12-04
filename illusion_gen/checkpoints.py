@@ -25,10 +25,11 @@ def load_checkpoint(folder):
     checkpoint.setdefault('illusion_params', {})
     checkpoint.setdefault('target', None)
     checkpoint.setdefault('model_name', None)
+    checkpoint.setdefault('embeddings', None)
     return checkpoint
 
 
-def save_checkpoint(folder, image_state, step, prompts, negative_prompt, illusion, model_name, target):
+def save_checkpoint(folder, image_state, step, prompts, negative_prompt, illusion, model_name, target, embeddings=None):
     #Write to a temporary file first, so stopping mid-save can't corrupt the existing checkpoint
     path = os.path.join(folder, CHECKPOINT_NAME)
     data = dict(
@@ -39,6 +40,7 @@ def save_checkpoint(folder, image_state, step, prompts, negative_prompt, illusio
         illusion        = illusion.name,
         illusion_params = dict(illusion.params),
         model_name      = model_name,
+        embeddings      = list(embeddings) if embeddings else None,
         target          = target,
     )
     if illusion.name == 'twisting_squares' and 'squares' in illusion.params and len(prompts) == 2:

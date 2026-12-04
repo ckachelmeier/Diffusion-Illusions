@@ -85,6 +85,9 @@ class StableDiffusion(nn.Module):
         if isinstance(prompts,str):
             prompts=[prompts]
 
+        # Textual inversion tokens with several vectors are stored as <t> <t>_1 <t>_2 ...; expand <t> in the prompts to all of them
+        prompts = [self.pipe.maybe_convert_prompt(prompt, self.tokenizer) for prompt in prompts]
+
         # Tokenize text and get embeddings
         text_input = self.tokenizer(prompts, padding='max_length', max_length=self.tokenizer.model_max_length, truncation=True, return_tensors='pt').input_ids
 

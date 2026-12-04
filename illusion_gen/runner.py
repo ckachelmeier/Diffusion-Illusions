@@ -82,6 +82,7 @@ def run(config: RunConfig) -> RunResult:
 
     #Settings a checkpoint can override
     prompts, negative_prompt, model_name = c.prompts, c.negative_prompt, c.model
+    embeddings = [os.path.abspath(path) for path in c.embeddings] if c.embeddings else None #Absolute: saved in checkpoints
     illusion_spec, squares = c.illusion, c.squares
     init_image, init_view = c.init_image, c.init_view
     target_image, target_view, target_weight, target_blur, target_detail = c.target_image, c.target_view, c.target_weight, c.target_blur, c.target_detail
@@ -103,6 +104,11 @@ def run(config: RunConfig) -> RunResult:
                 raise ConfigError('%r uses the custom illusion %r: pass that Illusion object as illusion to resume it' % (c.resume, saved_illusion))
             if checkpoint['model_name']:
                 model_name = checkpoint['model_name']
+            if checkpoint['embeddings'] and embeddings is None:
+                embeddings = checkpoint['embeddings'] #The saved prompts may use their tokens
+                missing = [path for path in embeddings if not os.path.isfile(path)]
+                if missing:
+                    raise ConfigError('This run uses embedding(s) that are no longer there: %s. Pass embeddings with their new location.' % ', '.join(missing))
             print('Resuming from checkpoint at step %i' % checkpoint['step'])
             saved_target = checkpoint['target']
             if saved_target is not None and target_image is None:
@@ -162,7 +168,7 @@ def run(config: RunConfig) -> RunResult:
     if target_image is not None:
         print('Target picture for image_%s: %r  (weight %s, blur %s px, detail %s)' % (target_view, target_image, target_weight, target_blur, target_detail))
 
-    s = get_model(model_name, c.half_precision, c.save_memory)
+    s = get_model(model_name, c.half_precision, c.save_memory, embeddings)
     device = s.device
     labels = encode_prompts(s, prompts, negative_prompt)
 
@@ -243,7 +249,7 @@ def run(config: RunConfig) -> RunResult:
                                                               blur=target_blur, detail=target_detail)
 
         def checkpoint_now(step):
-            save_checkpoint(output_folder, state_for_checkpoint(image), step, prompts, negative_prompt, illusion, model_name, saved_target)
+            save_checkpoint(output_folder, state_for_checkpoint(image), step, prompts, negative_prompt, illusion, model_name, saved_target, embeddings)
 
         def save_progress(step):
             nonlocal frame_index

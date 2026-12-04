@@ -5,6 +5,7 @@
 #    python generate.py [STEPS] --resume RUN_FOLDER                  Continue a stopped run for STEPS more steps
 #    python generate.py --config runs.yaml                           Go through a series of runs from a config file
 #    python generate.py --config runs.yaml --dry-run                 Check the config and list its runs without running them
+#    python generate.py ... --embeddings FILE --prompts "a portrait of <myface>" ...   Use a token from train_embedding.py
 #    python generate.py --help                                       All options
 #Every option is also a setting in config files and a generate() keyword argument (with _ instead of -), see illusion_gen/config.py.
 #Results are saved under untracked/<illusion>_runs/
@@ -99,6 +100,8 @@ def make_parser():
 
     model = parser.add_argument_group('model and GPU memory')
     model.add_argument('--model', help='Stable Diffusion 1.5 model or dreambooth of it (default stable-diffusion-v1-5/stable-diffusion-v1-5).')
+    model.add_argument('--embeddings', nargs='+', metavar='FILE', help='Textual inversion files (e.g. from train_embedding.py) whose tokens can then be used in prompts. '
+                       'When resuming, the run\'s saved embeddings are used unless these are given.')
     model.add_argument('--full-precision', dest='half_precision', action='store_const', const=False,
                        help='Run the UNet and VAE in 32-bit instead of 16-bit (needs ~10 GB of free GPU memory).')
     model.add_argument('--save-memory', type=on_off, metavar='{auto,on,off}', help='VAE gradient checkpointing: less GPU memory, slower steps (default auto).')

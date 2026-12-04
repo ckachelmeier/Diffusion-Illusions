@@ -1,5 +1,6 @@
 #Loading Stable Diffusion with the GPU memory settings, kept loaded between runs of a batch
 import gc
+import os
 
 import torch
 
@@ -19,10 +20,12 @@ STEP_MEMORY_GIB = {(True, False): 2.83, (True, True): 2.07, (False, False): 4.55
 _loaded = None #(key, StableDiffusion) of the currently loaded model
 
 
-def get_model(model_name, half_precision=True, save_memory='auto'):
-    #Returns the loaded StableDiffusion, loading it only if these settings differ from the last call
+def get_model(model_name, half_precision=True, save_memory='auto', embeddings=None):
+    #Returns the loaded StableDiffusion, loading it only if these settings differ from the last call.
+    #embeddings: textual inversion files whose tokens become usable in prompts
     global _loaded
-    key = (model_name, half_precision, save_memory)
+    embeddings = tuple(os.path.abspath(path) for path in embeddings or [])
+    key = (model_name, half_precision, save_memory, embeddings)
     if _loaded is not None and _loaded[0] == key:
         return _loaded[1]
     unload_model()
@@ -32,6 +35,11 @@ def get_model(model_name, half_precision=True, save_memory='auto'):
     gpu = 'cuda' if torch.cuda.is_available() else 'cpu'
     s = sd.StableDiffusion(gpu, model_name)
     device = s.device
+
+    for path in embeddings:
+        #Adds the token(s) to the tokenizer and text encoder that s shares with s.pipe
+        s.pipe.load_textual_inversion(path)
+        print('Loaded embedding %s: %s' % (os.path.basename(path), ', '.join(_embedding_tokens(path))))
 
     if device.type == 'cuda':
         #The text encoder is only needed to encode prompts (see encode_prompts), so keep it off the GPU
@@ -60,6 +68,16 @@ def get_model(model_name, half_precision=True, save_memory='auto'):
 
     _loaded = (key, s)
     return s
+
+
+def _embedding_tokens(path):
+    #The token names stored in a textual inversion file, for the log
+    if path.endswith('.safetensors'):
+        from safetensors import safe_open
+        with safe_open(path, framework='pt') as f:
+            return list(f.keys())
+    data = torch.load(path, map_location='cpu', weights_only=True)
+    return [data.get('name', '?')] if 'string_to_param' in data else list(data)
 
 
 def unload_model():

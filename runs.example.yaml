@@ -79,6 +79,8 @@ defaults:
 
   # --- Model and GPU memory ------------------------------------------------------------------------------------------
   # model: stable-diffusion-v1-5/stable-diffusion-v1-5   # SD 1.5 or a dreambooth of it. When resuming, the run's saved model is used
+  # embeddings:                # Textual inversion files (see train_embedding.py); their tokens can then be used in prompts
+  #   - untracked/embeddings/myface.safetensors          #   e.g. "a portrait of <myface>"
   # half_precision: true       # 16-bit UNet/VAE: half the memory. false = 32-bit, needs ~10 GB free GPU memory
   # save_memory: auto          # VAE gradient checkpointing (less memory, slower steps): auto, true or false.
   #                            # auto turns it on only if the GPU doesn't have room without it
