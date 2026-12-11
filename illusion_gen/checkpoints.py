@@ -22,6 +22,8 @@ def load_checkpoint(folder):
         checkpoint['prompts']  = [checkpoint['prompt_a'], checkpoint['prompt_b']]
         checkpoint['illusion'] = 'twisting_squares'
         checkpoint['illusion_params'] = dict(squares=checkpoint['number_of_squares'])
+    if 'images' not in checkpoint:
+        checkpoint['images'] = [checkpoint['image']] #Single-layer illusions save just 'image'
     checkpoint.setdefault('illusion_params', {})
     checkpoint.setdefault('target', None)
     checkpoint.setdefault('model_name', None)
@@ -29,11 +31,14 @@ def load_checkpoint(folder):
     return checkpoint
 
 
-def save_checkpoint(folder, image_state, step, prompts, negative_prompt, illusion, model_name, target, embeddings=None):
+def save_checkpoint(folder, image_states, step, prompts, negative_prompt, illusion, model_name, target, embeddings=None):
+    #image_states: one network state per layer.
     #Write to a temporary file first, so stopping mid-save can't corrupt the existing checkpoint
     path = os.path.join(folder, CHECKPOINT_NAME)
+    #One layer is saved as 'image', as before (and as gen.py reads it); several as an 'images' list
+    images = dict(image=image_states[0]) if len(image_states) == 1 else dict(images=list(image_states))
     data = dict(
-        image           = image_state,
+        **images,
         step            = step,
         prompts         = list(prompts),
         negative_prompt = negative_prompt,

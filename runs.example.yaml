@@ -21,8 +21,20 @@
 defaults:
 
   # --- What to make --------------------------------------------------------------------------------------------------
-  illusion: twisting_squares   # twisting_squares (2 prompts), flip (2: right-side up, upside down), rotate (4: 0/90/180/270 degrees)
+  illusion: twisting_squares   # One of:
+  #                            #   twisting_squares   2 prompts: the image, and the image with its grid of squares twisted
+  #                            #   flip               2 prompts: right-side up, upside down
+  #                            #   rotate             4 prompts: ONE image turned 0/90/180/270 degrees
+  #                            #   rotation_overlay   4 prompts: TWO transparencies (bottom, top) stacked, with the top one
+  #                            #                      turned 0/90/180/270 degrees. Saves layer_1.png and layer_2.png to print
+  #                            #   hidden_characters  5 prompts: FOUR transparencies (image_a..image_d), each its own picture,
+  #                            #                      plus image_e = all four stacked, the hidden picture. Print image_a..image_d
   # squares: 5                 # twisting_squares only: a squares x squares grid
+  # overlay_brightness: 3      # rotation_overlay / hidden_characters only: brightness boost of the stacked transparencies
+  #                            # (stacking makes them dark). Match it to how bright your light behind them is
+  # printer_sim: false         # rotation_overlay / hidden_characters only: while training, randomly vary contrast, brightness
+  #                            # and ink darkness, like different printers and lights would, so the prints still work.
+  #                            # Saved images are unaffected. Slower to converge
   # prompts:                   # One per view: image_a, image_b, ... Required for new runs (except the built-in bunny/unicorn pair).
   #   - A cute bunny in a forest meadow Modern Disney style        # image_a
   #   - A beautiful unicorn in a forest meadow Modern Disney style # image_b
@@ -90,7 +102,8 @@ defaults:
 # runs: done in order. Each entry can use any setting above, plus:
 #     repeat: N       Do this entry N times: N separate new runs (or resuming the same folder N times in a row)
 #     resume: ...     A run folder, or a list of folders and/or patterns with *, each continued with this entry's settings.
-#                     Its checkpoint supplies the prompts, negative prompt, illusion, squares, model and target picture,
+#                     Its checkpoint supplies the prompts, negative prompt, illusion and its settings (squares,
+#                     overlay_brightness, printer_sim; the last two can be changed by giving them), model and target picture,
 #                     so those don't need to be given. Older runs without checkpoint.pt restart approximately from image_a.png.
 # ---------------------------------------------------------------------------------------------------------------------
 runs:
@@ -109,6 +122,27 @@ runs:
     steps: 2000
     guidance_scale: 60
     seed: 7
+
+  # Transparencies: print layer_1.png and layer_2.png, lay the top over the bottom on a light and turn it
+  - illusion: rotation_overlay
+    prompts:
+      - A lighthouse on a cliff, watercolor        # top not turned
+      - A sailing ship at sea, watercolor          # top turned 90 degrees
+      - A whale breaching, watercolor              # top turned 180 degrees
+      - A seagull in flight, watercolor            # top turned 270 degrees
+    steps: 3000
+
+  # Four transparencies that each show an animal; stacked, they show a castle
+  # - illusion: hidden_characters
+  #   prompts:
+  #     - A fox, ink drawing                       # image_a = transparency 1
+  #     - An owl, ink drawing                      # image_b = transparency 2
+  #     - A rabbit, ink drawing                    # image_c = transparency 3
+  #     - A deer, ink drawing                      # image_d = transparency 4
+  #     - A castle on a hill, ink drawing          # image_e = all four stacked
+  #   weights: [1, 1, 1, 1, 2]                     # favor the hidden picture
+  #   printer_sim: true
+  #   steps: 5000
 
   # A target picture: image_a looks like the picture, image_b (twisted) shows a unicorn
   # - prompts:

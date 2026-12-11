@@ -1,7 +1,8 @@
 #Command line for illusion_gen, the restructured version of gen.py.
 #Usage (any Python works to start it; it relaunches itself with the project's .venv):
 #    python generate.py [STEPS] --prompts "PROMPT A" "PROMPT B"     Start a new run (default 5000 steps)
-#    python generate.py [STEPS] --illusion flip --prompts ...        Another illusion type (twisting_squares, flip, rotate)
+#    python generate.py [STEPS] --illusion flip --prompts ...        Another illusion type (twisting_squares, flip, rotate,
+#                                                                    rotation_overlay, hidden_characters)
 #    python generate.py [STEPS] --resume RUN_FOLDER                  Continue a stopped run for STEPS more steps
 #    python generate.py --config runs.yaml                           Go through a series of runs from a config file
 #    python generate.py --config runs.yaml --dry-run                 Check the config and list its runs without running them
@@ -36,7 +37,8 @@ def on_off(value):
 def make_parser():
     #Options default to SUPPRESS, so only the ones actually given show up (and can override config files)
     parser = argparse.ArgumentParser(
-        description='Generate diffusion illusions: one image that shows a different prompt when viewed another way.',
+        description='Generate diffusion illusions: images that show a different prompt when viewed another way '
+                    '(twisted, flipped, rotated, or printed on transparencies and stacked).',
         argument_default=argparse.SUPPRESS,
         epilog='With --config, any other options given apply to every run in the file, overriding its settings '
                '(handy for a quick test, e.g. --steps 20).')
@@ -48,10 +50,19 @@ def make_parser():
     what = parser.add_argument_group('what to make')
     what.add_argument('steps_arg', nargs='?', type=int, default=None, metavar='STEPS', help='Training steps to run (when resuming: how many MORE steps). Default 5000.')
     what.add_argument('--steps', type=int, dest='steps', help='Same as the STEPS argument.')
-    what.add_argument('--prompts', nargs='+', metavar='PROMPT', help='One prompt per view: image_a, image_b, ... (twisting_squares and flip take 2, rotate takes 4). '
+    what.add_argument('--prompts', nargs='+', metavar='PROMPT', help='One prompt per view: image_a, image_b, ... (twisting_squares and flip take 2, rotate and rotation_overlay take 4, '
+                      'hidden_characters takes 5). '
                       'Put "---" in a prompt to add to the negative prompt for that view only.')
-    what.add_argument('--illusion', choices=list(ILLUSIONS), help='Illusion type (default twisting_squares).')
+    what.add_argument('--illusion', choices=list(ILLUSIONS), help='Illusion type (default twisting_squares). '
+                      'twisting_squares: twist a grid of squares. flip: turn upside down. rotate: one image, a different picture at each quarter turn. '
+                      'rotation_overlay: two transparencies; turn the top one over the bottom one for 4 pictures. '
+                      'hidden_characters: four transparencies with a picture each, plus a 5th hidden picture when all are stacked.')
     what.add_argument('--squares', type=int, help='twisting_squares: number of squares per side (default 5).')
+    what.add_argument('--overlay-brightness', type=float, help='rotation_overlay / hidden_characters: brightness boost applied to stacked '
+                      'transparencies, which come out dark (default 3).')
+    what.add_argument('--printer-sim', dest='printer_sim', action='store_const', const=True,
+                      help='rotation_overlay / hidden_characters: while training, randomly vary contrast, brightness and how dark the ink is, '
+                           'like different printers and lights would, so the printed transparencies still work. Saved images are unaffected.')
     what.add_argument('--negative-prompt', help="What you DON'T want to see (default 'blurry ugly').")
 
     training = parser.add_argument_group('training')

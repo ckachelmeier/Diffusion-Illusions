@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
-from .illusions import Illusion, resolve_illusion, view_index
+from .illusions import ILLUSION_SETTINGS, ILLUSIONS, Illusion, illusion_settings_used, resolve_illusion, view_index
 
 
 class ConfigError(Exception):
@@ -28,6 +28,8 @@ class RunConfig:
     prompts: Optional[list] = None   #One prompt per view (image_a, image_b, ...). When resuming a run with a checkpoint, its saved prompts are used
     illusion: object = 'twisting_squares' #A name from illusions.ILLUSIONS, or an Illusion object with your own view functions
     squares: int = 5                 #twisting_squares only: a squares x squares grid
+    overlay_brightness: Optional[float] = None #rotation_overlay / hidden_characters: brightness boost of stacked transparencies (default 3)
+    printer_sim: Optional[bool] = None #rotation_overlay / hidden_characters: randomly vary contrast, brightness and ink darkness while training, so prints hold up (default false)
     negative_prompt: str = 'blurry ugly' #What you DON'T want to see
     steps: int = 5000                #Training steps to run (when resuming: how many MORE steps)
 
@@ -127,6 +129,9 @@ class RunConfig:
 
         number('steps', int, 0)
         number('squares', int, 1)
+        number('overlay_brightness', float, 0, optional=True)
+        if self.printer_sim is not None and not isinstance(self.printer_sim, bool):
+            fail('printer_sim must be true or false, not %r' % (self.printer_sim,))
         number('guidance_scale', float)
         number('noise_coef', float)
         number('lr', float, 0)
@@ -163,9 +168,18 @@ class RunConfig:
 
         if not isinstance(self.illusion, Illusion):
             try:
-                resolve_illusion(self.illusion, self.squares)
+                resolve_illusion(self.illusion, **self.illusion_settings())
             except ValueError as e:
                 fail(str(e))
+            #Catch settings meant for another illusion type (squares is left alone: it has a default, so it's always set).
+            #When resuming, the illusion comes from the checkpoint, so the runner checks this once it's read.
+            for name in ('overlay_brightness', 'printer_sim'):
+                if self.resume is None and getattr(self, name) is not None and name not in illusion_settings_used(self.illusion):
+                    users = [illusion for illusion, (_, used) in ILLUSIONS.items() if name in used]
+                    fail('%s only applies to %s, not %s' % (name, ' and '.join(users), self.illusion))
+
+    def illusion_settings(self):
+        return {name: getattr(self, name) for name in ILLUSION_SETTINGS}
 
     def check(self, where='config'):
         #Checks that can be done without loading anything: files exist, prompt counts fit the illusion.
@@ -185,7 +199,7 @@ class RunConfig:
         if self.resume is not None and not os.path.isdir(self.resume):
             fail('run folder to resume not found: %r' % self.resume)
 
-        illusion = resolve_illusion(self.illusion, self.squares)
+        illusion = resolve_illusion(self.illusion, **self.illusion_settings())
         try:
             view_index(self.init_view, illusion)
             if self.target_view is not None:

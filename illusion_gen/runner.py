@@ -1,5 +1,6 @@
 #One training run: generate() for calling from Python, run() for a ready-made RunConfig
 import dataclasses
+import itertools
 import math
 import os
 import random
@@ -17,7 +18,7 @@ from .checkpoints import CURRENT_TARGET_WEIGHT_SCALE, OLD_TARGET_WEIGHT_FACTOR, 
 from .config import (DEFAULT_PROMPTS, DEFAULT_TARGET_BLUR, DEFAULT_TARGET_DETAIL, DEFAULT_TARGET_VIEW,
                      DEFAULT_TARGET_WEIGHT, ConfigError, RunConfig)
 from .env import fix_colorama
-from .illusions import ILLUSIONS, VIEW_LETTERS, Illusion, resolve_illusion, view_index
+from .illusions import ILLUSION_SETTINGS, ILLUSIONS, VIEW_LETTERS, Illusion, resolve_illusion, view_index
 from .image_network import fit_to_picture, load_picture, load_state, make_image_network, state_for_checkpoint
 from .model import encode_prompts, get_model
 
@@ -43,7 +44,8 @@ class RunResult:
 def generate(prompts=None, illusion='twisting_squares', steps=5000, **options):
     """Train an illusion and save it. Returns a RunResult.
 
-    prompts:  one prompt per view of the illusion (twisting_squares and flip have 2, rotate has 4)
+    prompts:  one prompt per view of the illusion (twisting_squares and flip have 2, rotate and rotation_overlay 4,
+              hidden_characters 5)
     illusion: a name from illusions.ILLUSIONS, or an Illusion with your own view functions (see illusions.py)
     steps:    training steps (when resuming: how many more)
     options:  any other RunConfig setting (see config.py), e.g. negative_prompt, resume, init_image, target_image, seed
@@ -83,7 +85,8 @@ def run(config: RunConfig) -> RunResult:
     #Settings a checkpoint can override
     prompts, negative_prompt, model_name = c.prompts, c.negative_prompt, c.model
     embeddings = [os.path.abspath(path) for path in c.embeddings] if c.embeddings else None #Absolute: saved in checkpoints
-    illusion_spec, squares = c.illusion, c.squares
+    illusion_spec = c.illusion
+    illusion_settings = {name: getattr(c, name) for name in ILLUSION_SETTINGS} #squares, overlay_brightness, ...
     init_image, init_view = c.init_image, c.init_view
     target_image, target_view, target_weight, target_blur, target_detail = c.target_image, c.target_view, c.target_weight, c.target_blur, c.target_detail
 
@@ -99,7 +102,12 @@ def run(config: RunConfig) -> RunResult:
                 pass #The caller passed this run's custom illusion again
             elif saved_illusion in ILLUSIONS:
                 illusion_spec = saved_illusion
-                squares = checkpoint['illusion_params'].get('squares', squares)
+                saved_params = checkpoint['illusion_params']
+                if 'squares' in saved_params:
+                    illusion_settings['squares'] = saved_params['squares'] #The run's geometry can't change
+                for name in ('overlay_brightness', 'printer_sim'):
+                    if illusion_settings[name] is None and name in saved_params:
+                        illusion_settings[name] = saved_params[name] #Kept unless given
             else:
                 raise ConfigError('%r uses the custom illusion %r: pass that Illusion object as illusion to resume it' % (c.resume, saved_illusion))
             if checkpoint['model_name']:
@@ -123,6 +131,8 @@ def run(config: RunConfig) -> RunResult:
                 if target_blur   is None: target_blur   = saved_target['blur']
                 if target_detail is None: target_detail = saved_target.get('detail', 0.0) #Older checkpoints had no detail term
         else:
+            if resolve_illusion(illusion_spec, **illusion_settings).layers > 1:
+                raise ConfigError('%r has no checkpoint.pt: runs of illusions with several layers can only be resumed from one' % c.resume)
             if init_image is None:
                 init_image, init_view = os.path.join(c.resume, 'image_a.png'), 'a'
                 if not os.path.exists(init_image):
@@ -133,7 +143,10 @@ def run(config: RunConfig) -> RunResult:
     if prompts is None:
         prompts = DEFAULT_PROMPTS
 
-    illusion = resolve_illusion(illusion_spec, squares)
+    illusion = resolve_illusion(illusion_spec, **illusion_settings)
+    for name in ('overlay_brightness', 'printer_sim'):
+        if getattr(c, name) is not None and name not in illusion.params:
+            raise ConfigError('%s does not apply to %s' % (name, illusion.name))
     if len(prompts) != illusion.num_views:
         raise ConfigError('%s needs %i prompts (one per view), got %i' % (illusion.name, illusion.num_views, len(prompts)))
     weights = c.weights if c.weights is not None else illusion.default_weights
@@ -159,7 +172,10 @@ def run(config: RunConfig) -> RunResult:
     init_index = view_index(init_view, illusion)
 
     print()
-    print('Illusion:', illusion.name, ('(%i x %i squares)' % (squares, squares) if 'squares' in illusion.params else ''))
+    illusion_details = ', '.join('%s %s' % (name, value) for name, value in illusion.params.items())
+    print('Illusion: %s%s' % (illusion.name, ' (%s)' % illusion_details if illusion_details else ''))
+    if illusion.layers > 1:
+        print('Layers: %s' % '; '.join(illusion.layer_descriptions))
     print('Negative prompt:', repr(negative_prompt))
     print('Prompts:')
     for i, prompt in enumerate(prompts):
@@ -173,15 +189,24 @@ def run(config: RunConfig) -> RunResult:
     labels = encode_prompts(s, prompts, negative_prompt)
 
     try:
-        image = make_image_network(device)
+        images = [make_image_network(device, illusion.num_features) for _ in range(illusion.layers)] #One network per layer
         if checkpoint is not None:
-            load_state(image, checkpoint['image'])
-        views = [lambda view=view: view(image()) for view in illusion.views] #Each returns the current image seen through one view
+            if len(checkpoint['images']) != illusion.layers:
+                raise ConfigError('The checkpoint has %i layer(s), but %s has %i' % (len(checkpoint['images']), illusion.name, illusion.layers))
+            for image, state in zip(images, checkpoint['images']):
+                load_state(image, state)
+        parameters = lambda: itertools.chain(*[image.parameters() for image in images])
+        layer_images = lambda: [image() for image in images]
+        #Each returns the current layers seen through one view. train_views may add random augmentation (printer_sim).
+        views       = [lambda view=view: view(*layer_images()) for view in illusion.views]
+        train_views = [lambda view=view: view(*layer_images()) for view in illusion.train_views]
 
         if init_image is not None:
-            fit_to_picture(image, views[init_index], init_image, c.fit_steps, device)
+            if illusion.layers > 1:
+                print('Note: %s has %i layers, so many combinations of them can reproduce the picture; the fit finds one of them.' % (illusion.name, illusion.layers))
+            fit_to_picture(parameters(), views[init_index], init_image, c.fit_steps, device)
 
-        optim = torch.optim.SGD(image.parameters(), lr=c.lr) #Plain SGD has no internal state, so saving the network alone is enough to resume exactly
+        optim = torch.optim.SGD(parameters(), lr=c.lr) #Plain SGD has no internal state, so saving the networks alone is enough to resume exactly
 
         def blur(img):
             if target_blur <= 0:
@@ -209,11 +234,15 @@ def run(config: RunConfig) -> RunResult:
                 return (blur(views[target_index]()) - target_blurred).abs().mean().item()
 
         def sd_step(index):
-            s.train_step(labels[index].embedding, views[index]()[None],
+            s.train_step(labels[index].embedding, train_views[index]()[None],
                          noise_coef=c.noise_coef * weights[index], guidance_scale=c.guidance_scale)
 
         def display_image():
-            return rp.tiled_images([rp.as_numpy_image(view()) for view in views], length=len(views), border_thickness=0)
+            #The views in a row, then (if the illusion saves them) the layers in a row below
+            tiles = [rp.as_numpy_image(view()) for view in views]
+            if illusion.save_layers:
+                tiles += [rp.as_numpy_image(layer) for layer in layer_images()]
+            return rp.tiled_images(tiles, length=len(views), border_thickness=0)
 
         s.max_step = c.max_step
         s.min_step = c.min_step
@@ -249,7 +278,7 @@ def run(config: RunConfig) -> RunResult:
                                                               blur=target_blur, detail=target_detail)
 
         def checkpoint_now(step):
-            save_checkpoint(output_folder, state_for_checkpoint(image), step, prompts, negative_prompt, illusion, model_name, saved_target, embeddings)
+            save_checkpoint(output_folder, [state_for_checkpoint(image) for image in images], step, prompts, negative_prompt, illusion, model_name, saved_target, embeddings)
 
         def save_progress(step):
             nonlocal frame_index
@@ -264,12 +293,20 @@ def run(config: RunConfig) -> RunResult:
             with torch.no_grad():
                 for i, view in enumerate(views):
                     rp.save_image(rp.as_numpy_image(view()), os.path.join(output_folder, 'image_%s.png' % VIEW_LETTERS[i]))
+                if illusion.save_layers:
+                    for i, layer in enumerate(layer_images()):
+                        rp.save_image(rp.as_numpy_image(layer), os.path.join(output_folder, 'layer_%i.png' % (i + 1)))
                 rp.save_image(display_image(), os.path.join(output_folder, 'final.png'))
             checkpoint_now(step)
             print()
             print('Saved results to folder:', repr(os.path.abspath(output_folder)))
             for i, description in enumerate(illusion.descriptions):
                 print('    image_%s.png = %s' % (VIEW_LETTERS[i], description))
+            if illusion.save_layers:
+                for i, description in enumerate(illusion.layer_descriptions):
+                    print('    layer_%i.png = %s' % (i + 1, description))
+            if illusion.layers > 1:
+                print('    Print the %s on transparency film to make the real thing.' % ('layer_N.png files' if illusion.save_layers else 'image_a..image_%s files' % VIEW_LETTERS[illusion.layers - 1]))
             if target_index is not None:
                 print('    image_%s differs from the blurred target picture by %.1f%% on average (see target_blurred.png)' % (target_view, 100 * target_error()))
             print('Continue this run later with:')
@@ -280,6 +317,8 @@ def run(config: RunConfig) -> RunResult:
         print('Every %i steps we save an image in the form [%s], where' % (c.save_interval, ', '.join('image_' + VIEW_LETTERS[i] for i in range(len(views)))))
         for i, description in enumerate(illusion.descriptions):
             print('    image_%s = (%s)' % (VIEW_LETTERS[i], description))
+        if illusion.save_layers:
+            print('    with the layers below them: %s' % ', '.join(illusion.layer_descriptions))
         if c.settle:
             current_max_step, current_lr_factor = settle_schedule(start_step)
             print('Settling from step %i to %i: highest noise level %i -> %i, learning rate x1 -> x%s (now: %i, x%.2g)'

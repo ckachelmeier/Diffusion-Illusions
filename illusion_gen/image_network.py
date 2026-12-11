@@ -13,8 +13,8 @@ from source.learnable_textures import LearnableImageFourier
 SIZE = 256 #Learnable image size (big VRAM implications!). Checkpoints only fit networks of the same size.
 
 
-def make_image_network(device):
-    return LearnableImageFourier(height=SIZE, width=SIZE, num_features=256, hidden_dim=256, scale=10).to(device)
+def make_image_network(device, num_features=256):
+    return LearnableImageFourier(height=SIZE, width=SIZE, num_features=num_features, hidden_dim=256, scale=10).to(device)
 
 
 #Checkpoints leave out the network's precomputed Fourier features (134 MB), since they're fixed and can be recomputed
@@ -38,12 +38,13 @@ def load_picture(path, device):
     return torch.tensor(np.asarray(picture), dtype=torch.float32, device=device).permute(2, 0, 1) / 255
 
 
-def fit_to_picture(image, view, path, steps, device):
-    #Retrain the image network so that view() (e.g. the twisted view) reproduces a picture: the "approximate restart"
+def fit_to_picture(parameters, view, path, steps, device):
+    #Retrain the image network(s) so that view() (e.g. the twisted view) reproduces a picture: the "approximate restart".
+    #parameters: those of every layer network the view is made from
     target = load_picture(path, device)
     print()
     print('Retraining the network to reproduce %r for %i steps...' % (path, steps))
-    optim = torch.optim.Adam(image.parameters(), lr=1e-3)
+    optim = torch.optim.Adam(parameters, lr=1e-3)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optim, max(steps, 1), eta_min=1e-5)
     loss = None
     for _ in range(steps):
