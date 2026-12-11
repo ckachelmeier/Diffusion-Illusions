@@ -51,13 +51,16 @@ def make_parser():
     what.add_argument('steps_arg', nargs='?', type=int, default=None, metavar='STEPS', help='Training steps to run (when resuming: how many MORE steps). Default 5000.')
     what.add_argument('--steps', type=int, dest='steps', help='Same as the STEPS argument.')
     what.add_argument('--prompts', nargs='+', metavar='PROMPT', help='One prompt per view: image_a, image_b, ... (twisting_squares and flip take 2, rotate and rotation_overlay take 4, '
-                      'hidden_characters takes 5). '
+                      'hidden_characters takes one per transparency plus one for the hidden picture: 5 by default). '
                       'Put "---" in a prompt to add to the negative prompt for that view only.')
     what.add_argument('--illusion', choices=list(ILLUSIONS), help='Illusion type (default twisting_squares). '
                       'twisting_squares: twist a grid of squares. flip: turn upside down. rotate: one image, a different picture at each quarter turn. '
                       'rotation_overlay: two transparencies; turn the top one over the bottom one for 4 pictures. '
-                      'hidden_characters: four transparencies with a picture each, plus a 5th hidden picture when all are stacked.')
+                      'hidden_characters: several transparencies (see --transparencies) with a picture each, plus a hidden picture when all are stacked.')
     what.add_argument('--squares', type=int, help='twisting_squares: number of squares per side (default 5).')
+    what.add_argument('--transparencies', type=int, help='hidden_characters: number of transparencies, 2 to 8 (default 4). '
+                      'Give one prompt per transparency, then one for the hidden picture. More sheets make the stack darker, '
+                      'so each sheet comes out paler unless you raise --overlay-brightness. Can\'t change when resuming.')
     what.add_argument('--overlay-brightness', type=float, help='rotation_overlay / hidden_characters: brightness boost applied to stacked '
                       'transparencies, which come out dark (default 3).')
     what.add_argument('--printer-sim', dest='printer_sim', action='store_const', const=True,

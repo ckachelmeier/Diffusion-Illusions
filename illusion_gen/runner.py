@@ -18,7 +18,7 @@ from .checkpoints import CURRENT_TARGET_WEIGHT_SCALE, OLD_TARGET_WEIGHT_FACTOR, 
 from .config import (DEFAULT_PROMPTS, DEFAULT_TARGET_BLUR, DEFAULT_TARGET_DETAIL, DEFAULT_TARGET_VIEW,
                      DEFAULT_TARGET_WEIGHT, ConfigError, RunConfig)
 from .env import fix_colorama
-from .illusions import ILLUSION_SETTINGS, ILLUSIONS, VIEW_LETTERS, Illusion, resolve_illusion, view_index
+from .illusions import DEFAULT_TRANSPARENCIES, ILLUSION_SETTINGS, ILLUSIONS, VIEW_LETTERS, Illusion, resolve_illusion, view_index
 from .image_network import fit_to_picture, load_picture, load_state, make_image_network, state_for_checkpoint
 from .model import encode_prompts, get_model
 
@@ -45,7 +45,7 @@ def generate(prompts=None, illusion='twisting_squares', steps=5000, **options):
     """Train an illusion and save it. Returns a RunResult.
 
     prompts:  one prompt per view of the illusion (twisting_squares and flip have 2, rotate and rotation_overlay 4,
-              hidden_characters 5)
+              hidden_characters one per transparency plus one: 5 with the default 4 transparencies)
     illusion: a name from illusions.ILLUSIONS, or an Illusion with your own view functions (see illusions.py)
     steps:    training steps (when resuming: how many more)
     options:  any other RunConfig setting (see config.py), e.g. negative_prompt, resume, init_image, target_image, seed
@@ -105,6 +105,11 @@ def run(config: RunConfig) -> RunResult:
                 saved_params = checkpoint['illusion_params']
                 if 'squares' in saved_params:
                     illusion_settings['squares'] = saved_params['squares'] #The run's geometry can't change
+                if saved_illusion == 'hidden_characters':
+                    saved_count = saved_params.get('transparencies', DEFAULT_TRANSPARENCIES) #Older checkpoints: always 4
+                    if illusion_settings['transparencies'] not in (None, saved_count):
+                        raise ConfigError('%r has %i transparencies; that can\'t change when resuming, not to %r' % (c.resume, saved_count, illusion_settings['transparencies']))
+                    illusion_settings['transparencies'] = saved_count
                 for name in ('overlay_brightness', 'printer_sim'):
                     if illusion_settings[name] is None and name in saved_params:
                         illusion_settings[name] = saved_params[name] #Kept unless given
@@ -144,7 +149,7 @@ def run(config: RunConfig) -> RunResult:
         prompts = DEFAULT_PROMPTS
 
     illusion = resolve_illusion(illusion_spec, **illusion_settings)
-    for name in ('overlay_brightness', 'printer_sim'):
+    for name in ('transparencies', 'overlay_brightness', 'printer_sim'):
         if getattr(c, name) is not None and name not in illusion.params:
             raise ConfigError('%s does not apply to %s' % (name, illusion.name))
     if len(prompts) != illusion.num_views:

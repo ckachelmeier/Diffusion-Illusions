@@ -133,19 +133,26 @@ def rotation_overlay(overlay_brightness=DEFAULT_OVERLAY_BRIGHTNESS, printer_sim=
     )
 
 
-def hidden_characters(overlay_brightness=DEFAULT_OVERLAY_BRIGHTNESS, printer_sim=False):
-    #Four transparencies, each a picture of its own; stacked together they show a fifth, hidden picture
+DEFAULT_TRANSPARENCIES = 4
+MAX_TRANSPARENCIES = 8 #Each one is another layer network on the GPU, and the stack gets darker with every sheet
+
+
+def hidden_characters(transparencies=DEFAULT_TRANSPARENCIES, overlay_brightness=DEFAULT_OVERLAY_BRIGHTNESS, printer_sim=False):
+    #Several transparencies (default four), each a picture of its own; stacked together they show one more, hidden picture
+    n = transparencies
+    if isinstance(n, bool) or not isinstance(n, int) or not 2 <= n <= MAX_TRANSPARENCIES:
+        raise ValueError('transparencies must be a whole number from 2 to %i, not %r' % (MAX_TRANSPARENCIES, n))
     def make_views(sim):
-        return [lambda a, b, c, d, i=i: (a, b, c, d)[i] for i in range(4)] + [lambda a, b, c, d: overlay([a, b, c, d], overlay_brightness, sim)]
+        return [lambda *layers, i=i: layers[i] for i in range(n)] + [lambda *layers: overlay(list(layers), overlay_brightness, sim)]
     return Illusion(
         name='hidden_characters',
         views=make_views(False),
         train_views=make_views(printer_sim),
-        descriptions=['transparency 1', 'transparency 2', 'transparency 3', 'transparency 4', 'all four stacked: the hidden picture'],
-        layers=4,
-        layer_descriptions=['transparency 1 (image_a)', 'transparency 2 (image_b)', 'transparency 3 (image_c)', 'transparency 4 (image_d)'],
-        save_layers=False, #image_a..image_d already are the layers: print those
-        params=dict(overlay_brightness=overlay_brightness, printer_sim=printer_sim),
+        descriptions=['transparency %i' % (i + 1) for i in range(n)] + ['all %i stacked: the hidden picture' % n],
+        layers=n,
+        layer_descriptions=['transparency %i (image_%s)' % (i + 1, VIEW_LETTERS[i]) for i in range(n)],
+        save_layers=False, #image_a, image_b, ... already are the layers: print those
+        params=dict(transparencies=n, overlay_brightness=overlay_brightness, printer_sim=printer_sim),
         num_features=128,
     )
 
@@ -157,9 +164,9 @@ ILLUSIONS = {
     'flip'             : (flip             , ()),
     'rotate'           : (rotate           , ()),
     'rotation_overlay' : (rotation_overlay , ('overlay_brightness', 'printer_sim')),
-    'hidden_characters': (hidden_characters, ('overlay_brightness', 'printer_sim')),
+    'hidden_characters': (hidden_characters, ('transparencies', 'overlay_brightness', 'printer_sim')),
 }
-ILLUSION_SETTINGS = ('squares', 'overlay_brightness', 'printer_sim') #Every setting any illusion takes
+ILLUSION_SETTINGS = ('squares', 'transparencies', 'overlay_brightness', 'printer_sim') #Every setting any illusion takes
 
 
 def illusion_settings_used(name):

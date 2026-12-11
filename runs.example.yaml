@@ -28,8 +28,12 @@ defaults:
   #                            #   rotation_overlay   4 prompts: TWO transparencies (bottom, top) stacked, with the top one
   #                            #                      turned 0/90/180/270 degrees. Saves layer_1.png and layer_2.png to print
   #                            #   hidden_characters  5 prompts: FOUR transparencies (image_a..image_d), each its own picture,
-  #                            #                      plus image_e = all four stacked, the hidden picture. Print image_a..image_d
+  #                            #                      plus image_e = all four stacked, the hidden picture. Print image_a..image_d.
+  #                            #                      Use transparencies to change how many (then prompts = transparencies + 1)
   # squares: 5                 # twisting_squares only: a squares x squares grid
+  # transparencies: 4          # hidden_characters only: number of transparencies, 2 to 8. The last prompt is the hidden
+  #                            # picture. More sheets stack darker, so each sheet comes out paler unless overlay_brightness
+  #                            # is raised. Fixed for a run: it can't change when resuming
   # overlay_brightness: 3      # rotation_overlay / hidden_characters only: brightness boost of the stacked transparencies
   #                            # (stacking makes them dark). Match it to how bright your light behind them is
   # printer_sim: false         # rotation_overlay / hidden_characters only: while training, randomly vary contrast, brightness
@@ -103,7 +107,7 @@ defaults:
 #     repeat: N       Do this entry N times: N separate new runs (or resuming the same folder N times in a row)
 #     resume: ...     A run folder, or a list of folders and/or patterns with *, each continued with this entry's settings.
 #                     Its checkpoint supplies the prompts, negative prompt, illusion and its settings (squares,
-#                     overlay_brightness, printer_sim; the last two can be changed by giving them), model and target picture,
+#                     transparencies, overlay_brightness, printer_sim; the last two can be changed by giving them), model and target picture,
 #                     so those don't need to be given. Older runs without checkpoint.pt restart approximately from image_a.png.
 # ---------------------------------------------------------------------------------------------------------------------
 runs:
