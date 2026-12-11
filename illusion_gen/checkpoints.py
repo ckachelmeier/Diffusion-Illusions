@@ -28,10 +28,11 @@ def load_checkpoint(folder):
     checkpoint.setdefault('target', None)
     checkpoint.setdefault('model_name', None)
     checkpoint.setdefault('embeddings', None)
+    checkpoint.setdefault('image_size', 256) #Older checkpoints were all 256x256
     return checkpoint
 
 
-def save_checkpoint(folder, image_states, step, prompts, negative_prompt, illusion, model_name, target, embeddings=None):
+def save_checkpoint(folder, image_states, step, prompts, negative_prompt, illusion, model_name, target, embeddings=None, image_size=256):
     #image_states: one network state per layer.
     #Write to a temporary file first, so stopping mid-save can't corrupt the existing checkpoint
     path = os.path.join(folder, CHECKPOINT_NAME)
@@ -47,6 +48,7 @@ def save_checkpoint(folder, image_states, step, prompts, negative_prompt, illusi
         model_name      = model_name,
         embeddings      = list(embeddings) if embeddings else None,
         target          = target,
+        image_size      = image_size,
     )
     if illusion.name == 'twisting_squares' and 'squares' in illusion.params and len(prompts) == 2:
         #Also in gen.py's format, so gen.py can resume these runs too

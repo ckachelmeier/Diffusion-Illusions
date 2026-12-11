@@ -13,14 +13,16 @@ import rp
 import torch
 import torch.nn.functional as F
 import torchvision.transforms.functional as TF
+from torch.utils.checkpoint import checkpoint as activation_checkpoint
 
 from .checkpoints import CURRENT_TARGET_WEIGHT_SCALE, OLD_TARGET_WEIGHT_FACTOR, load_checkpoint, save_checkpoint
-from .config import (DEFAULT_PROMPTS, DEFAULT_TARGET_BLUR, DEFAULT_TARGET_DETAIL, DEFAULT_TARGET_VIEW,
+from .config import (DEFAULT_IMAGE_SIZE, DEFAULT_PROMPTS, DEFAULT_TARGET_BLUR, DEFAULT_TARGET_DETAIL, DEFAULT_TARGET_VIEW,
                      DEFAULT_TARGET_WEIGHT, ConfigError, RunConfig)
 from .env import fix_colorama
 from .illusions import DEFAULT_TRANSPARENCIES, ILLUSION_SETTINGS, ILLUSIONS, VIEW_LETTERS, Illusion, resolve_illusion, view_index
-from .image_network import fit_to_picture, load_picture, load_state, make_image_network, state_for_checkpoint
-from .model import encode_prompts, get_model
+from .image_network import (checkpoint_layers, fit_to_picture, load_picture, load_state, make_image_network, network_memory_gib,
+                            state_for_checkpoint)
+from .model import STEP_MEMORY_GIB, encode_prompts, get_model
 
 fix_colorama() #Also when generate() is called from your own script, not just from generate.py
 
@@ -51,6 +53,28 @@ def generate(prompts=None, illusion='twisting_squares', steps=5000, **options):
     options:  any other RunConfig setting (see config.py), e.g. negative_prompt, resume, init_image, target_image, seed
     """
     return run(RunConfig.from_dict(dict(prompts=prompts, illusion=illusion, steps=steps, **options), where='generate()'))
+
+
+def check_gpu_memory(illusion, image_size, half_precision, save_memory):
+    #Stop before training when a large image size won't fit in the free GPU memory: otherwise Windows silently spills
+    #into system RAM (each step 3-7x slower) or the run runs out of memory partway. Call with the model loaded.
+    free_gib = (torch.cuda.mem_get_info()[0] + torch.cuda.memory_reserved() - torch.cuda.memory_allocated()) / 2**30
+    networks_gib = network_memory_gib(illusion.layers, image_size, illusion.num_features)
+    step_gib = STEP_MEMORY_GIB[half_precision, save_memory is not False] #The least a step needs: with save_memory unless it's turned off
+    needed_gib = (networks_gib + step_gib) * 1.15 #The same headroom get_model allows for allocator overhead
+    print('    %ix%i needs about %.1f GB of GPU memory for training (%i layer network(s) %.1f GB + Stable Diffusion step %.1f GB + 15%% headroom); %.1f GB free'
+          % (image_size, image_size, needed_gib, illusion.layers, networks_gib, step_gib, free_gib))
+    if free_gib < needed_gib:
+        suggestions = ['use image_size %i' % DEFAULT_IMAGE_SIZE]
+        if illusion.layers > 2:
+            suggestions.append('use fewer layers')
+        if not half_precision:
+            suggestions.append('turn half_precision on')
+        if save_memory is False:
+            suggestions.append('set save_memory to auto')
+        suggestions.append('close other programs using the GPU')
+        raise ConfigError('Not enough free GPU memory for image_size %i: needs about %.1f GB, %.1f GB free. Try: %s.'
+                          % (image_size, needed_gib, free_gib, '; '.join(suggestions)))
 
 
 def timestamp():
@@ -90,10 +114,14 @@ def run(config: RunConfig) -> RunResult:
     init_image, init_view = c.init_image, c.init_view
     target_image, target_view, target_weight, target_blur, target_detail = c.target_image, c.target_view, c.target_weight, c.target_blur, c.target_detail
 
+    image_size = c.image_size
     checkpoint = None
     if c.resume is not None:
         checkpoint = load_checkpoint(c.resume)
         if checkpoint is not None:
+            if image_size not in (None, checkpoint['image_size']):
+                raise ConfigError('%r is %ix%i; image_size can\'t change when resuming, not to %r' % (c.resume, checkpoint['image_size'], checkpoint['image_size'], image_size))
+            image_size = checkpoint['image_size']
             if c.prompts is not None and c.prompts != checkpoint['prompts']:
                 print('Note: using the prompts saved with this run, not the ones given.')
             prompts, negative_prompt = checkpoint['prompts'], checkpoint['negative_prompt']
@@ -148,6 +176,11 @@ def run(config: RunConfig) -> RunResult:
     if prompts is None:
         prompts = DEFAULT_PROMPTS
 
+    if image_size is None:
+        image_size = DEFAULT_IMAGE_SIZE
+    if image_size > DEFAULT_IMAGE_SIZE and not torch.cuda.is_available():
+        raise ConfigError('image_size %i needs a CUDA GPU (none found); use image_size %i' % (image_size, DEFAULT_IMAGE_SIZE))
+
     illusion = resolve_illusion(illusion_spec, **illusion_settings)
     for name in ('transparencies', 'overlay_brightness', 'printer_sim'):
         if getattr(c, name) is not None and name not in illusion.params:
@@ -179,6 +212,7 @@ def run(config: RunConfig) -> RunResult:
     print()
     illusion_details = ', '.join('%s %s' % (name, value) for name, value in illusion.params.items())
     print('Illusion: %s%s' % (illusion.name, ' (%s)' % illusion_details if illusion_details else ''))
+    print('Image size: %ix%i' % (image_size, image_size))
     if illusion.layers > 1:
         print('Layers: %s' % '; '.join(illusion.layer_descriptions))
     print('Negative prompt:', repr(negative_prompt))
@@ -191,17 +225,23 @@ def run(config: RunConfig) -> RunResult:
 
     s = get_model(model_name, c.half_precision, c.save_memory, embeddings)
     device = s.device
+    if image_size > DEFAULT_IMAGE_SIZE:
+        check_gpu_memory(illusion, image_size, c.half_precision, c.save_memory)
     labels = encode_prompts(s, prompts, negative_prompt)
 
     try:
-        images = [make_image_network(device, illusion.num_features) for _ in range(illusion.layers)] #One network per layer
+        images = [make_image_network(device, illusion.num_features, image_size) for _ in range(illusion.layers)] #One network per layer
         if checkpoint is not None:
             if len(checkpoint['images']) != illusion.layers:
                 raise ConfigError('The checkpoint has %i layer(s), but %s has %i' % (len(checkpoint['images']), illusion.name, illusion.layers))
             for image, state in zip(images, checkpoint['images']):
                 load_state(image, state)
         parameters = lambda: itertools.chain(*[image.parameters() for image in images])
-        layer_images = lambda: [image() for image in images]
+        def layer_images():
+            if checkpoint_layers(image_size) and torch.is_grad_enabled():
+                #Recompute activations in the backward pass instead of keeping them (see checkpoint_layers)
+                return [activation_checkpoint(image, use_reentrant=False) for image in images]
+            return [image() for image in images]
         #Each returns the current layers seen through one view. train_views may add random augmentation (printer_sim).
         views       = [lambda view=view: view(*layer_images()) for view in illusion.views]
         train_views = [lambda view=view: view(*layer_images()) for view in illusion.train_views]
@@ -209,18 +249,19 @@ def run(config: RunConfig) -> RunResult:
         if init_image is not None:
             if illusion.layers > 1:
                 print('Note: %s has %i layers, so many combinations of them can reproduce the picture; the fit finds one of them.' % (illusion.name, illusion.layers))
-            fit_to_picture(parameters(), views[init_index], init_image, c.fit_steps, device)
+            fit_to_picture(parameters(), views[init_index], init_image, c.fit_steps, device, image_size)
 
         optim = torch.optim.SGD(parameters(), lr=c.lr) #Plain SGD has no internal state, so saving the networks alone is enough to resume exactly
 
         def blur(img):
             if target_blur <= 0:
                 return img
-            kernel_size = 2 * int(np.ceil(3 * target_blur)) + 1
-            return TF.gaussian_blur(img, kernel_size=kernel_size, sigma=target_blur)
+            sigma = target_blur * image_size / DEFAULT_IMAGE_SIZE #target_blur is in pixels of a 256 image, so it means the same at any size
+            kernel_size = 2 * int(np.ceil(3 * sigma)) + 1
+            return TF.gaussian_blur(img, kernel_size=kernel_size, sigma=sigma)
 
         if target_index is not None:
-            target_picture = load_picture(target_image, device)
+            target_picture = load_picture(target_image, device, image_size)
             target_blurred = blur(target_picture)
 
         def target_step():
@@ -283,7 +324,7 @@ def run(config: RunConfig) -> RunResult:
                                                               blur=target_blur, detail=target_detail)
 
         def checkpoint_now(step):
-            save_checkpoint(output_folder, [state_for_checkpoint(image) for image in images], step, prompts, negative_prompt, illusion, model_name, saved_target, embeddings)
+            save_checkpoint(output_folder, [state_for_checkpoint(image) for image in images], step, prompts, negative_prompt, illusion, model_name, saved_target, embeddings, image_size)
 
         def save_progress(step):
             nonlocal frame_index

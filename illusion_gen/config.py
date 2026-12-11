@@ -21,6 +21,9 @@ DEFAULT_TARGET_WEIGHT = 1.0
 DEFAULT_TARGET_BLUR = 4.0
 DEFAULT_TARGET_DETAIL = 0.1
 
+DEFAULT_IMAGE_SIZE = 256
+IMAGE_SIZES = (256, 512) #Stable Diffusion 1.5 always sees 512x512: 256 images are stretched to it
+
 
 @dataclass
 class RunConfig:
@@ -33,6 +36,8 @@ class RunConfig:
     printer_sim: Optional[bool] = None #rotation_overlay / hidden_characters: randomly vary contrast, brightness and ink darkness while training, so prints hold up (default false)
     negative_prompt: str = 'blurry ugly' #What you DON'T want to see
     steps: int = 5000                #Training steps to run (when resuming: how many MORE steps)
+    image_size: Optional[int] = None #Width and height of each image in pixels: 256 (default) or 512. 512 needs a CUDA GPU with enough free memory
+                                     #(checked before training); fixed for a run, so resuming uses the run's size
 
     #Training
     weights: Optional[list] = None   #Relative weight of each prompt; default depends on the illusion (twisting_squares: 1, 0.9)
@@ -131,6 +136,9 @@ class RunConfig:
         number('steps', int, 0)
         number('squares', int, 1)
         number('transparencies', int, optional=True) #hidden_characters checks the range
+        number('image_size', int, optional=True)
+        if self.image_size is not None and self.image_size not in IMAGE_SIZES:
+            fail('image_size must be %s, not %r' % (' or '.join(map(str, IMAGE_SIZES)), self.image_size))
         number('overlay_brightness', float, 0, optional=True)
         if self.printer_sim is not None and not isinstance(self.printer_sim, bool):
             fail('printer_sim must be true or false, not %r' % (self.printer_sim,))
@@ -223,4 +231,5 @@ class RunConfig:
         prompts = self.prompts if self.prompts is not None else DEFAULT_PROMPTS
         extra = ' from "%s"' % self.init_image if self.init_image else ''
         extra += ' with target "%s"' % self.target_image if self.target_image else ''
+        extra += ' at %ix%i' % (self.image_size, self.image_size) if self.image_size else ''
         return 'new %s, %i steps%s: %s' % (illusion, self.steps, extra, ' | '.join(prompts))

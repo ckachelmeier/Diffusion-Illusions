@@ -66,6 +66,9 @@ def make_parser():
     what.add_argument('--printer-sim', dest='printer_sim', action='store_const', const=True,
                       help='rotation_overlay / hidden_characters: while training, randomly vary contrast, brightness and how dark the ink is, '
                            'like different printers and lights would, so the printed transparencies still work. Saved images are unaffected.')
+    what.add_argument('--image-size', type=int, choices=[256, 512], help='Width and height of each image in pixels (default 256). '
+                      'Stable Diffusion 1.5 works at 512, so 512 gives it sharper images, and more resolution to print, but needs a CUDA GPU with '
+                      'roughly 5.5 GB (1 layer) to 8 GB (8 layers) free after the model loads. Checked before training starts. Can\'t change when resuming.')
     what.add_argument('--negative-prompt', help="What you DON'T want to see (default 'blurry ugly').")
 
     training = parser.add_argument_group('training')
